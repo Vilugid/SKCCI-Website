@@ -33,7 +33,7 @@ import SongBankSection from './SongBankSection';
 import { isSuperAdmin } from '../utils/roles';
 import { fetchBibleExplainerVideo, fetchAllBibleExplainerVideos } from '../api/bibleVideos';
 import { ReadingPlanId, HundredDaysReflection, BibleStudyAnswers } from '../types';
-import { recordReadingCompletion, getDefaultStreak } from '../api/streaks';
+import { recordReadingCompletion } from '../api/streaks';
 
 interface BiblePlanProps {
   progressArray: number[];
@@ -214,11 +214,10 @@ export default function BiblePlan({ progressArray, setProgressArray, is100DayCom
 
     if (isNowCompleted && user) {
       const allCompleted = Array.from(new Set([...progressArray, day]));
-      const streakDoc = getDefaultStreak(user.uid, 'plan_100');
       recordReadingCompletion(
         user.uid,
         'plan_100',
-        streakDoc,
+        null,
         day,
         undefined,
         allCompleted

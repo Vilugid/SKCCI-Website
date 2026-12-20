@@ -37,7 +37,7 @@ import SongBankSection from './SongBankSection';
 import { isSuperAdmin } from '../utils/roles';
 import { fetchBibleExplainerVideo, fetchAllBibleExplainerVideos } from '../api/bibleVideos';
 import { ReadingPlanId, ScriptureReflection, BibleStudyAnswers } from '../types';
-import { recordReadingCompletion, getDefaultStreak } from '../api/streaks';
+import { recordReadingCompletion } from '../api/streaks';
 
 type Theme = 'light' | 'dark';
 
@@ -98,7 +98,7 @@ export default function BiblePlan365({ is100DayComplete: propIs100DayComplete }:
   useEffect(() => {
     if (hasEnsuredDaysRef.current) return;
     hasEnsuredDaysRef.current = true;
-    if (completedOT.has(265) && completedOT.has(270)) {
+    if (currentYear === 2026 && completedOT.has(265) && completedOT.has(270)) {
       const daysToEnsure = [266, 267, 268, 269];
       const missingOT = daysToEnsure.filter(d => !completedOT.has(d));
       const missingNT = daysToEnsure.filter(d => !completedNT.has(d));
@@ -348,11 +348,10 @@ export default function BiblePlan365({ is100DayComplete: propIs100DayComplete }:
         try {
           const targetDate = getCalendarDateForDay(day, currentYear);
           const allCompleted = Array.from(new Set([...completedPlanDays, day]));
-          const streakDoc = getDefaultStreak(user.uid, 'plan_365');
           recordReadingCompletion(
             user.uid,
             'plan_365',
-            streakDoc,
+            null,
             day,
             targetDate,
             allCompleted,
@@ -552,7 +551,7 @@ export default function BiblePlan365({ is100DayComplete: propIs100DayComplete }:
         <div className={`max-w-3xl mx-auto mb-12 rounded-2xl p-6 sm:p-8 border shadow-sm ${themeClasses.card} ${themeClasses.border}`}>
           <div className="flex justify-between items-end mb-4">
             <div>
-              <p className={`text-sm font-medium uppercase tracking-wide ${themeClasses.textMuted}`}>2026 Progress</p>
+              <p className={`text-sm font-medium uppercase tracking-wide ${themeClasses.textMuted}`}>{currentYear} Progress</p>
               <p className="text-3xl font-bold text-[#C82323]">{progressPercentage}%</p>
             </div>
             <div className="text-right">
