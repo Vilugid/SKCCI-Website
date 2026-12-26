@@ -11,6 +11,7 @@ export interface Translations {
     biblePlan365: string;
     cellGroup: string;
     leaderTools: string;
+    shepherdsInstitute: string;
     formalEducation: string;
     events: string;
     prayerHub: string;
@@ -183,6 +184,7 @@ export const translations: Record<Language, Translations> = {
       biblePlan365: '365-Day Guide',
       cellGroup: 'Cell Group',
       leaderTools: 'Leader Tools',
+      shepherdsInstitute: "Shepherds' Institute",
       formalEducation: 'Formal Education',
       events: 'Events',
       prayerHub: 'Prayer Hub',
@@ -353,6 +355,7 @@ export const translations: Record<Language, Translations> = {
       biblePlan365: '365-Day Guide',
       cellGroup: 'Cell Group',
       leaderTools: 'Leader Tools',
+      shepherdsInstitute: "Shepherds' Institute",
       formalEducation: 'Formal Education',
       events: 'Events',
       prayerHub: 'Prayer Hub',

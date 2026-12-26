@@ -20,6 +20,7 @@ import CellGroup from './components/CellGroup';
 import LeaderTools from './components/LeaderTools';
 import Events from './components/Events';
 import PrayerHub from './components/PrayerHub';
+import ShepherdsInstitute from './components/ShepherdsInstitute';
 import FormalEducation from './components/FormalEducation';
 import HannahChat from './components/HannahChat';
 import { useOnboardingTour } from './components/OnboardingTour';
@@ -41,6 +42,7 @@ export const tabToParam: Record<TabItem, string> = {
   '365 Bible Reading Guide': 'bible365',
   'Cell Group': 'cellgroup',
   'Leader Tools': 'leadertools',
+  "Shepherds' Institute": 'shepherds-institute',
   'Formal Education': 'formal-education',
   'Events': 'events',
   'Prayer Hub': 'prayer',
@@ -53,6 +55,16 @@ export const getTabFromUrl = (): TabItem => {
   const params = new URLSearchParams(window.location.search);
   const tabParam = params.get('tab')?.toLowerCase();
   
+  if (
+    tabParam === 'shepherds-institute' ||
+    tabParam === 'shepherdsinstitute' ||
+    tabParam === 'shepherds' ||
+    tabParam === 'si' ||
+    window.location.hash === '#shepherds-institute' ||
+    window.location.pathname.includes('/grow/shepherds-institute')
+  ) {
+    return "Shepherds' Institute";
+  }
   if (
     tabParam === 'formal-education' || 
     tabParam === 'formaleducation' || 
@@ -278,6 +290,10 @@ export default function App() {
 
         {activeTab === 'Leader Tools' && (
           <LeaderTools />
+        )}
+
+        {activeTab === "Shepherds' Institute" && (
+          <ShepherdsInstitute handleTabClick={handleTabClick} />
         )}
 
         {activeTab === 'Formal Education' && (
