@@ -13,6 +13,8 @@ export interface ChurchEvent {
   createdAt?: any;
   isRecurring?: boolean;
   isPast?: boolean;
+  deleted?: boolean;
+  calendarSourceId?: string;
 }
 
 export interface RSVP {
@@ -30,12 +32,12 @@ export const fetchEvents = async (): Promise<ChurchEvent[]> => {
   try {
     const q = query(collection(db, 'events'), orderBy('dateTime', 'asc'));
     const snapshot = await getDocs(q);
-    return snapshot.docs.map(doc => {
-      const data = doc.data();
+    return snapshot.docs.map(docSnap => {
+      const data = docSnap.data();
       const rawCap = data.capacity;
       const capacityNum = typeof rawCap === 'number' ? rawCap : (parseInt(rawCap, 10) || 30);
       return {
-        id: doc.id,
+        id: docSnap.id,
         title: data.title || '',
         description: data.description || '',
         dateTime: data.dateTime || '',
@@ -43,7 +45,9 @@ export const fetchEvents = async (): Promise<ChurchEvent[]> => {
         capacity: capacityNum,
         coverImage: data.coverImage || '',
         photosUrl: data.photosUrl || '',
-        createdAt: data.createdAt
+        createdAt: data.createdAt,
+        deleted: Boolean(data.deleted),
+        calendarSourceId: data.calendarSourceId || undefined,
       } as ChurchEvent;
     });
   } catch (err) {
@@ -62,6 +66,7 @@ export const createEvent = async (eventData: Partial<ChurchEvent>) => {
     capacity: Number(eventData.capacity) || 30,
     coverImage: eventData.coverImage || '',
     photosUrl: eventData.photosUrl || '',
+    deleted: false,
     createdAt: serverTimestamp()
   };
   const docRef = await addDoc(collection(db, 'events'), cleanData);
@@ -71,7 +76,13 @@ export const createEvent = async (eventData: Partial<ChurchEvent>) => {
 export const updateEvent = async (eventId: string, eventData: Partial<ChurchEvent>) => {
   if (!db) throw new Error("Database not initialized");
   const docRef = doc(db, 'events', eventId);
-  const cleanData: Record<string, any> = {};
+  const cleanData: Record<string, any> = {
+    deleted: false,
+    updatedAt: serverTimestamp(),
+  };
+  if (eventId.startsWith('skcci_')) {
+    cleanData.calendarSourceId = eventId;
+  }
   if (eventData.title !== undefined) cleanData.title = eventData.title;
   if (eventData.description !== undefined) cleanData.description = eventData.description;
   if (eventData.dateTime !== undefined) cleanData.dateTime = eventData.dateTime;
@@ -82,8 +93,27 @@ export const updateEvent = async (eventId: string, eventData: Partial<ChurchEven
   await setDoc(docRef, cleanData, { merge: true });
 };
 
-export const removeEvent = async (eventId: string) => {
+export const removeEvent = async (
+  eventId: string,
+  meta?: { title?: string; dateTime?: string }
+) => {
   if (!db) throw new Error("Database not initialized");
+  if (eventId.startsWith('skcci_')) {
+    // Persist a soft-delete tombstone so built-in yearly calendar events stay hidden everywhere
+    const docRef = doc(db, 'events', eventId);
+    await setDoc(
+      docRef,
+      {
+        calendarSourceId: eventId,
+        deleted: true,
+        title: meta?.title || '',
+        dateTime: meta?.dateTime || '2027-01-01T00:00',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return;
+  }
   await deleteDoc(doc(db, 'events', eventId));
 };
 
@@ -208,21 +238,24 @@ export const fetchRSVPs = async (eventId: string): Promise<RSVP[]> => {
   }
 };
 
-export const fetchAllRSVPs = async (events: ChurchEvent[]): Promise<Record<string, RSVP[]>> => {
+export const fetchRSVPsForEventIds = async (eventIds: string[]): Promise<Record<string, RSVP[]>> => {
   const rsvpsByEvent: Record<string, RSVP[]> = {};
-  if (!db) return rsvpsByEvent;
-  
-  // Ensure recurring sunday service and all event ids are fetched
-  const eventIds = Array.from(new Set(['recurring_sunday_service', ...events.map(e => e.id)]));
-  
+  if (!db || eventIds.length === 0) return rsvpsByEvent;
+
+  const uniqueIds = Array.from(new Set(eventIds.filter(Boolean)));
   await Promise.all(
-    eventIds.map(async (eventId) => {
+    uniqueIds.map(async (eventId) => {
       const rsvps = await fetchRSVPs(eventId);
       rsvpsByEvent[eventId] = rsvps;
     })
   );
-  
+
   return rsvpsByEvent;
+};
+
+export const fetchAllRSVPs = async (events: ChurchEvent[]): Promise<Record<string, RSVP[]>> => {
+  const eventIds = Array.from(new Set(['recurring_sunday_service', ...events.map(e => e.id)]));
+  return fetchRSVPsForEventIds(eventIds);
 };
 
 export const toggleRSVP = async (eventId: string, user: any, isRSVPd: boolean) => {

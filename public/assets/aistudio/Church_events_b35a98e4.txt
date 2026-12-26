@@ -1,0 +1,106 @@
+Month,Date,Day,Event
+January,2027-01-01,Friday,New Year's Day
+January,2027-01-02,Saturday,For plotting: Shepherd's Training (Thursdays - whole year) & General Cleaning (every 2 months)
+January,2027-01-03,Sunday,Food Team Refresh
+January,2027-01-10,Sunday,Lord's Supper / Gospel Seat
+January,2027-01-11,Monday,Prayer & Fasting
+January,2027-01-16,Saturday,Morning Prayer & Jogging and Kapehan with CG leaders / Worship Training / Aircon Cleaning
+January,2027-01-17,Sunday,Baptism
+January,2027-01-23,Saturday,General Cleaning
+January,2027-01-24,Sunday,Homeroom
+January,2027-01-30,Saturday,SKCCI Leader's Meeting (Required)
+January,2027-01-31,Sunday,Afterhours
+February,2027-02-06,Saturday,Chinese New Year / For plotting: Church Valentine's Day Special
+February,2027-02-07,Sunday,Gospel Seat
+February,2027-02-13,Saturday,Morning Prayer & Jogging / Kapehan with CG Leaders
+February,2027-02-14,Sunday,Lord's Supper
+February,2027-02-20,Saturday,Worship Training
+February,2027-02-21,Sunday,Homeroom
+February,2027-02-25,Thursday,EDSA Revolution Anniversary
+February,2027-02-26,Friday,Young Married Bonding
+February,2027-02-27,Saturday,General Cleaning / Young Married Bonding
+February,2027-02-28,Sunday,Afterhours (1:00 pm) / Ushers Training (12:30 pm)
+March,2027-03-06,Saturday,Morning Prayer & Jogging / Kapehan with CG Leaders
+March,2027-03-07,Sunday,Gospel Seat
+March,2027-03-10,Wednesday,Eid Ul Fitr
+March,2027-03-14,Sunday,Lord's Supper / Cell Summit
+March,2027-03-20,Saturday,Homeroom
+March,2027-03-25,Thursday,Maundy Thursday
+March,2027-03-26,Friday,Good Friday
+March,2027-03-27,Saturday,Black Saturday / General Cleaning
+March,2027-03-28,Sunday,Resurrection Sunday (5:30am) / Afterhours / Ushers Training (12:30 pm)
+April,2027-04-03,Saturday,Morning Prayer & Jogging and Kapehan with CG Leaders / Facilities Inspection & Auditing
+April,2027-04-04,Sunday,Whole Month: 2nd Sunday Service Prep / Food Team Refresh / Final Meeting re Church Outing
+April,2027-04-09,Friday,Day of Valor
+April,2027-04-10,Saturday,Church Outing (For plotting: Water Baptism, Kananayan Bonding, MSL Midyear Update)
+April,2027-04-11,Sunday,Gospel Seat / Lord's Supper
+April,2027-04-17,Saturday,Worship Training
+April,2027-04-18,Sunday,Homeroom
+April,2027-04-24,Saturday,Men's Fellowship / General Cleaning
+April,2027-04-25,Sunday,Afterhours / Ushers Training (12:30 pm)
+May,2027-05-01,Saturday,Labor Day / Morning Prayer & Jogging / Kapehan
+May,2027-05-02,Sunday,Gospel Seat
+May,2027-05-09,Sunday,Mother's Day / Lord's Supper
+May,2027-05-15,Saturday,Aircon Cleaning / Worship Training
+May,2027-05-16,Sunday,Eid ul-Adha
+May,2027-05-22,Saturday,Church & Family Day
+May,2027-05-29,Saturday,General Cleaning
+May,2027-05-30,Sunday,Afterhours / Ushers Training (12:30 pm)
+June,2027-06-05,Saturday,Morning Prayer & Jogging / Kapehan
+June,2027-06-06,Sunday,Gospel Seat
+June,2027-06-12,Saturday,Independence Day
+June,2027-06-13,Sunday,Cell Summit / Lord's Supper
+June,2027-06-19,Saturday,Homeroom
+June,2027-06-20,Sunday,Father's Day
+June,2027-06-26,Saturday,General Cleaning / Afterhours
+June,2027-06-27,Sunday,MSL Midyear Update / Ushers Training (12:30 pm)
+July,2027-07-03,Saturday,Morning Prayer & Jogging / Kapehan
+July,2027-07-04,Sunday,Consolidation Materials Training
+July,2027-07-11,Sunday,Food Team Refresh / Consolidation Materials Training
+July,2027-07-18,Sunday,Homeroom
+July,2027-07-25,Sunday,Afterhours / Ushers Training (12:30 pm)
+July,2027-07-31,Saturday,General Cleaning
+August,2027-08-07,Saturday,Morning Prayer & Jogging / Kapehan
+August,2027-08-08,Sunday,Baptism / Gospel Seat
+August,2027-08-14,Saturday,Facilities Inspection
+August,2027-08-15,Sunday,Homeroom
+August,2027-08-21,Saturday,Ninoy Aquino Day
+August,2027-08-28,Saturday,General Cleaning
+August,2027-08-29,Sunday,Afterhours / Ushers Training (12:30 pm)
+August,2027-08-30,Monday,National Heroes' Day
+September,2027-09-04,Saturday,Morning Prayer & Jogging / Kapehan
+September,2027-09-05,Sunday,Prep for church anniv / Cell Summit
+September,2027-09-10,Friday,Prayer Mountain
+September,2027-09-11,Saturday,Prayer Mountain
+September,2027-09-12,Sunday,Gospel Seat
+September,2027-09-18,Saturday,Aircon Cleaning
+September,2027-09-19,Sunday,Homeroom
+September,2027-09-25,Saturday,General Cleaning / Men's Fellowship
+September,2027-09-26,Sunday,Afterhours / Ushers Training (12:30 pm)
+October,2027-10-02,Saturday,Morning Prayer & Jogging / Kapehan
+October,2027-10-10,Sunday,Gospel Seat / Food Team Refresh
+October,2027-10-17,Sunday,Homeroom
+October,2027-10-23,Saturday,Church Anniv Prep
+October,2027-10-24,Sunday,Church Anniversary
+October,2027-10-30,Saturday,General Cleaning
+October,2027-10-31,Sunday,Afterhours / Ushers Training
+November,2027-11-01,Monday,All Saints' Day
+November,2027-11-06,Saturday,Morning Prayer & Jogging / Church Planning
+November,2027-11-07,Sunday,Church Planning
+November,2027-11-08,Monday,Year-End Prayer & Fasting
+November,2027-11-14,Sunday,Church Planning
+November,2027-11-15,Monday,Anchored Taiwan Trip
+November,2027-11-21,Sunday,Homeroom
+November,2027-11-27,Saturday,General Cleaning
+November,2027-11-28,Sunday,MSL Midyear Update / Ushers Training
+November,2027-11-30,Tuesday,Bonifacio Day / Homeroom Directors Gathering
+December,2027-12-04,Saturday,Morning Prayer & Jogging / Kapehan
+December,2027-12-05,Sunday,Afterhours (Year-End)
+December,2027-12-08,Wednesday,Immaculate Conception (Holiday)
+December,2027-12-12,Sunday,SKCCI Christmas Party
+December,2027-12-16,Thursday,SKCCI Simbang Gabest
+December,2027-12-19,Sunday,Homeroom / Ushers Training
+December,2027-12-24,Friday,Christmas Holiday
+December,2027-12-25,Saturday,Christmas Day / General Cleaning
+December,2027-12-30,Thursday,Rizal Day
+December,2027-12-31,Friday,New Year's Eve

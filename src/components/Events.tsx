@@ -8,6 +8,7 @@ import {
   updateEvent, 
   removeEvent, 
   fetchAllRSVPs, 
+  fetchRSVPsForEventIds,
   toggleRSVP, 
   ChurchEvent, 
   RSVP,
@@ -21,6 +22,12 @@ import {
   SundayAttendanceRecord,
   DEFAULT_SUNDAY_SERVICE_SETTINGS
 } from '../api/events';
+import {
+  SKCCI_2027_CALENDAR_EVENTS,
+  SKCCI_MONTH_NAMES,
+  mergeFirestoreEventsIntoCalendar,
+  skcciEventToChurchEvent,
+} from '../data/skcciCalendar2027';
 import { 
   Calendar, 
   MapPin, 
@@ -54,6 +61,7 @@ import {
 } from 'lucide-react';
 import ShareEventModal, { canUseNativeShare, triggerNativeShare } from './ShareEventModal';
 import EventRecapModal from './EventRecapModal';
+import SkcciCalendar2027View from './SkcciCalendar2027View';
 import { 
   ResponsiveContainer, 
   LineChart, 
@@ -373,14 +381,65 @@ export default function Events() {
   const isAdmin = isEventAdmin(user?.email);
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<'feed' | 'admin'>('feed');
+  const [activeTab, setActiveTab] = useState<'calendar_2027' | 'feed' | 'admin'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('view') === 'featured') return 'feed';
+    }
+    return 'calendar_2027';
+  });
+  const [selectedCalendarYear, setSelectedCalendarYear] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const calDate = new URLSearchParams(window.location.search).get('calDate');
+      const m = calDate?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) return Number(m[1]);
+    }
+    return 2027;
+  });
+  const [selectedCalendarMonth, setSelectedCalendarMonth] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const calDate = new URLSearchParams(window.location.search).get('calDate');
+      const m = calDate?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) return Math.max(0, Math.min(11, Number(m[2]) - 1));
+    }
+    const nowInit = new Date();
+    return nowInit.getFullYear() === 2027 ? nowInit.getMonth() : 0;
+  });
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      const calDate = new URLSearchParams(window.location.search).get('calDate');
+      if (calDate && /^\d{4}-\d{2}-\d{2}$/.test(calDate)) return calDate;
+    }
+    return null;
+  });
   const [feedFilter, setFeedFilter] = useState<'all' | 'upcoming' | 'past'>('all');
   const [manageFilter, setManageFilter] = useState<'active' | 'concluded'>('active');
+  const [adminMonthFilter, setAdminMonthFilter] = useState<number | 'all'>(() => {
+    const nowInit = new Date();
+    return nowInit.getFullYear() === 2027 ? nowInit.getMonth() : 0;
+  });
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [adminSubTab, setAdminSubTab] = useState<'events' | 'sunday_card' | 'attendance'>('events');
   const [sharingEvent, setSharingEvent] = useState<ChurchEvent | null>(null);
   const [recapEvent, setRecapEvent] = useState<ChurchEvent | null>(null);
   const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
   const [showAllPastEvents, setShowAllPastEvents] = useState(false);
+
+  const toDateTimeLocalInput = (dateTimeStr: string): string => {
+    if (!dateTimeStr) return '';
+    const localMatch = dateTimeStr.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+    if (localMatch && !dateTimeStr.endsWith('Z') && !/[+-]\d{2}:\d{2}$/.test(dateTimeStr)) {
+      return localMatch[1];
+    }
+    const d = new Date(dateTimeStr);
+    if (isNaN(d.getTime())) return '';
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+  };
 
   const handleShareClick = async (e: React.MouseEvent, event: ChurchEvent) => {
     e.stopPropagation();
@@ -540,26 +599,37 @@ export default function Events() {
     queryFn: fetchSundayAttendance
   });
 
+  const liveFirestoreEvents = React.useMemo(
+    () => events.filter((e) => !e.deleted),
+    [events]
+  );
+
   const { data: allRsvps = {} } = useQuery({
-    queryKey: ['events_rsvps', events.map(e => e.id).join(',')],
-    queryFn: () => fetchAllRSVPs(events)
+    queryKey: ['events_rsvps', liveFirestoreEvents.map(e => e.id).join(',')],
+    queryFn: () => fetchAllRSVPs(liveFirestoreEvents)
   });
 
   // --- MUTATIONS ---
   const rsvpMutation = useMutation({
     mutationFn: ({ eventId, isRSVPd }: { eventId: string, isRSVPd: boolean }) => toggleRSVP(eventId, user, isRSVPd),
     onMutate: async ({ eventId, isRSVPd }) => {
-      // Optimistic update in cache
+      // Optimistic update in cache for both Featured/Firestore events and 2027 Calendar events
       await queryClient.cancelQueries({ queryKey: ['events_rsvps'] });
-      const previousRsvps = queryClient.getQueryData<Record<string, RSVP[]>>(['events_rsvps', events.map(e => e.id).join(',')]) || {};
-      
-      const currentList = previousRsvps[eventId] || [];
-      let updatedList: RSVP[];
-      if (isRSVPd) {
-        // Remove
-        updatedList = currentList.filter(r => r.userId !== user?.uid);
-      } else {
-        // Add
+      await queryClient.cancelQueries({ queryKey: ['calendar_2027_rsvps'] });
+
+      const eventsRsvpKey = ['events_rsvps', liveFirestoreEvents.map(e => e.id).join(',')];
+      const previousRsvps = queryClient.getQueryData<Record<string, RSVP[]>>(eventsRsvpKey) || {};
+      const previousCalendarQueries = queryClient.getQueriesData<Record<string, RSVP[]>>({
+        queryKey: ['calendar_2027_rsvps']
+      });
+
+      const applyToggle = (currentList: RSVP[]): RSVP[] => {
+        if (isRSVPd) {
+          return currentList.filter(r => r.userId !== user?.uid);
+        }
+        if (currentList.some(r => r.userId === user?.uid)) {
+          return currentList;
+        }
         const newRsvp: RSVP = {
           id: user?.uid || 'guest',
           eventId,
@@ -568,18 +638,30 @@ export default function Events() {
           userEmail: user?.email || '',
           photoUrl: user?.photoURL || ''
         };
-        updatedList = [...currentList, newRsvp];
-      }
+        return [...currentList, newRsvp];
+      };
 
-      queryClient.setQueryData(['events_rsvps', events.map(e => e.id).join(',')], {
+      queryClient.setQueryData(eventsRsvpKey, {
         ...previousRsvps,
-        [eventId]: updatedList
+        [eventId]: applyToggle(previousRsvps[eventId] || [])
       });
 
-      return { previousRsvps };
+      queryClient.setQueriesData<Record<string, RSVP[]>>(
+        { queryKey: ['calendar_2027_rsvps'] },
+        (oldData) => {
+          if (!oldData) return oldData;
+          return {
+            ...oldData,
+            [eventId]: applyToggle(oldData[eventId] || [])
+          };
+        }
+      );
+
+      return { previousRsvps, previousCalendarQueries };
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['events_rsvps'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar_2027_rsvps'] });
       if (variables.isRSVPd) {
         toast.success('RSVP cancelled');
       } else {
@@ -588,7 +670,12 @@ export default function Events() {
     },
     onError: (error, _, context) => {
       if (context?.previousRsvps) {
-        queryClient.setQueryData(['events_rsvps', events.map(e => e.id).join(',')], context.previousRsvps);
+        queryClient.setQueryData(['events_rsvps', liveFirestoreEvents.map(e => e.id).join(',')], context.previousRsvps);
+      }
+      if (context?.previousCalendarQueries) {
+        for (const [qKey, qData] of context.previousCalendarQueries) {
+          queryClient.setQueryData(qKey, qData);
+        }
       }
       console.error(error);
       toast.error('Failed to update RSVP');
@@ -605,7 +692,13 @@ export default function Events() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['events'] });
-      toast.success(editId ? 'Event updated!' : 'Event created!');
+      queryClient.invalidateQueries({ queryKey: ['events_rsvps'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar_2027_rsvps'] });
+      toast.success(
+        editId
+          ? 'Event updated and synced to Yearly Calendar & Home!'
+          : 'Event created and synced to Yearly Calendar & Home!'
+      );
       resetForm();
     },
     onError: (error) => {
@@ -615,10 +708,18 @@ export default function Events() {
   });
 
   const deleteEventMutation = useMutation({
-    mutationFn: removeEvent,
+    mutationFn: (payload: { id: string; title?: string; dateTime?: string }) =>
+      removeEvent(payload.id, { title: payload.title, dateTime: payload.dateTime }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['events'] });
-      toast.success('Event deleted');
+      queryClient.invalidateQueries({ queryKey: ['events_rsvps'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar_2027_rsvps'] });
+      setConfirmDeleteId(null);
+      toast.success('Event removed from Gatherings, Yearly Calendar & Home');
+    },
+    onError: (error) => {
+      console.error(error);
+      toast.error('Failed to delete event');
     }
   });
 
@@ -679,8 +780,8 @@ export default function Events() {
       signInWithGoogle();
       return;
     }
-    if (pendingRsvps.has(eventId) || rsvpMutation.isPending) {
-      return; // Prevent rapid multi-clicking
+    if (pendingRsvps.has(eventId)) {
+      return; // Prevent rapid multi-clicking on the same event
     }
     setPendingRsvps(prev => new Set(prev).add(eventId));
     try {
@@ -700,14 +801,15 @@ export default function Events() {
     setFormData({
       title: event.title,
       description: event.description,
-      dateTime: event.dateTime,
+      dateTime: toDateTimeLocalInput(event.dateTime),
       location: event.location,
-      capacity: event.capacity,
-      coverImage: event.coverImage,
+      capacity: typeof event.capacity === 'number' ? event.capacity : (parseInt(String(event.capacity), 10) || 100),
+      coverImage: event.coverImage || '',
       photosUrl: event.photosUrl || ''
     });
     setEditId(event.id);
     setIsEditing(true);
+    setConfirmDeleteId(null);
     setAdminSubTab('events');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -730,7 +832,7 @@ export default function Events() {
       return;
     }
 
-    const rsvps = allRsvps[broadcastEventId] || [];
+    const rsvps = mergedRsvps[broadcastEventId] || [];
     if (rsvps.length === 0) {
       toast.error('No RSVPs for this event yet');
       return;
@@ -770,28 +872,81 @@ export default function Events() {
     photosUrl: sundayCardSettings.photosUrl || DEFAULT_SUNDAY_SERVICE_SETTINGS.photosUrl
   } as ChurchEvent;
 
-  // Active / Upcoming vs Concluded Events for Admin Management
-  const activeEvents = events
-    .filter(e => !isEventConcluded(e.dateTime))
-    .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+  // Synced Yearly Calendar events (merges Firestore creates, edits, reschedules & soft-deletes)
+  const syncedYearlyEvents = React.useMemo(
+    () => mergeFirestoreEventsIntoCalendar(SKCCI_2027_CALENDAR_EVENTS, events),
+    [events]
+  );
 
-  const concludedEvents = events
-    .filter(e => isEventConcluded(e.dateTime))
-    .sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime());
+  const todayIsoStr = React.useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
 
-  const displayedManageEvents = manageFilter === 'active' ? activeEvents : concludedEvents;
-
-  // Process & Separate events into Upcoming and Past
-  const processedEvents = events.map(e => {
+  // Process non-deleted Firestore events into Upcoming and Past
+  const processedEvents = liveFirestoreEvents.map(e => {
     const isPast = isEventConcluded(e.dateTime);
     return { ...e, isPast };
   });
 
-  const upcomingEvents: (ChurchEvent & { isPast?: boolean; isRecurring?: boolean })[] = [
+  const firestoreUpcomingEvents = processedEvents
+    .filter(e => !e.isPast)
+    .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
+
+  const firestoreUpcomingIdSet = React.useMemo(
+    () => new Set(firestoreUpcomingEvents.map((e) => e.id)),
+    [firestoreUpcomingEvents]
+  );
+
+  const syncedMonthCalendarEvents = React.useMemo(() => {
+    let seenShepherdsSeries = false;
+    return syncedYearlyEvents.filter((ev) => {
+      if (ev.year !== selectedCalendarYear || ev.monthIndex !== selectedCalendarMonth) return false;
+      if (ev.isHoliday) return false;
+      if (ev.isRecurringSeries) {
+        if (seenShepherdsSeries) return false;
+        seenShepherdsSeries = true;
+      }
+      return true;
+    });
+  }, [syncedYearlyEvents, selectedCalendarYear, selectedCalendarMonth]);
+
+  // Convert built-in synced calendar events for the selected month into unified ChurchEvent cards (never duplicating Firestore-backed items)
+  const syncedUpcomingMonthChurchEvents = React.useMemo(() => {
+    return syncedMonthCalendarEvents
+      .filter((ev) => {
+        if (ev.date < todayIsoStr) return false;
+        if (ev.firestoreEventId && firestoreUpcomingIdSet.has(ev.firestoreEventId)) return false;
+        if (firestoreUpcomingIdSet.has(ev.id)) return false;
+        return true;
+      })
+      .map((ev) => ({
+        ...skcciEventToChurchEvent(ev),
+        isPast: false,
+        isRecurring: false,
+        calendarCategory: ev.category,
+        calendarDate: ev.date,
+        isCalendarSeries: Boolean(ev.isRecurringSeries),
+      }));
+  }, [syncedMonthCalendarEvents, todayIsoStr, firestoreUpcomingIdSet]);
+
+  const syncedPastCalendarEvents = React.useMemo(
+    () => syncedMonthCalendarEvents.filter((ev) => ev.date < todayIsoStr && !ev.firestoreEventId).reverse(),
+    [syncedMonthCalendarEvents, todayIsoStr]
+  );
+
+  // Unified Upcoming Gatherings & Services (Sunday Worship + Firestore Events + Synced Yearly Calendar Month Events)
+  const upcomingEvents: (ChurchEvent & {
+    isPast?: boolean;
+    isRecurring?: boolean;
+    calendarCategory?: string;
+    calendarDate?: string;
+    isCalendarSeries?: boolean;
+  })[] = [
     { ...sundayEvent, isPast: false, isRecurring: true },
-    ...processedEvents
-      .filter(e => !e.isPast)
-      .sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime())
+    ...[...firestoreUpcomingEvents, ...syncedUpcomingMonthChurchEvents].sort(
+      (a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime()
+    ),
   ];
 
   const pastEvents: (ChurchEvent & { isPast?: boolean; isRecurring?: boolean })[] = processedEvents
@@ -799,6 +954,108 @@ export default function Events() {
     .sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime());
 
   const displayFeedEvents = [...upcomingEvents, ...pastEvents];
+
+  // Admin Active / Upcoming Events (includes Firestore active events + editable Yearly Calendar events for selected Admin month)
+  const activeEvents = React.useMemo(() => {
+    const firestoreActive = liveFirestoreEvents.filter((e) => !isEventConcluded(e.dateTime));
+    const firestoreIdSet = new Set(firestoreActive.map((e) => e.id));
+
+    const visibleFirestore = firestoreActive.filter((e) => {
+      if (adminMonthFilter === 'all') return true;
+      const d = new Date(e.dateTime);
+      if (isNaN(d.getTime())) return true;
+      // Always keep current-year events visible alongside the chosen 2027 month
+      if (d.getFullYear() !== selectedCalendarYear) return true;
+      return d.getMonth() === adminMonthFilter;
+    });
+
+    const seenShepherdsByMonth = new Set<number>();
+    const calendarEditableEvents: ChurchEvent[] = [];
+    for (const ev of syncedYearlyEvents) {
+      if (ev.isHoliday) continue;
+      if (ev.date < todayIsoStr) continue;
+      if (adminMonthFilter !== 'all' && (ev.year !== selectedCalendarYear || ev.monthIndex !== adminMonthFilter)) {
+        continue;
+      }
+      if (ev.firestoreEventId && firestoreIdSet.has(ev.firestoreEventId)) continue;
+      if (firestoreIdSet.has(ev.id)) continue;
+      if (ev.isRecurringSeries) {
+        if (seenShepherdsByMonth.has(ev.monthIndex)) continue;
+        seenShepherdsByMonth.add(ev.monthIndex);
+      }
+      calendarEditableEvents.push({
+        ...skcciEventToChurchEvent(ev),
+        isRecurring: false,
+      });
+    }
+
+    return [...visibleFirestore, ...calendarEditableEvents].sort(
+      (a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime()
+    );
+  }, [liveFirestoreEvents, syncedYearlyEvents, adminMonthFilter, selectedCalendarYear, todayIsoStr]);
+
+  const concludedEvents = liveFirestoreEvents
+    .filter(e => isEventConcluded(e.dateTime))
+    .sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime());
+
+  const displayedManageEvents = manageFilter === 'active' ? activeEvents : concludedEvents;
+
+  const syncedCalendarRsvpIds = React.useMemo(() => {
+    const firestoreIds = new Set(liveFirestoreEvents.map((e) => e.id));
+    const ids = new Set<string>();
+    for (const ev of syncedUpcomingMonthChurchEvents) {
+      if (!firestoreIds.has(ev.id)) ids.add(ev.id);
+    }
+    for (const ev of activeEvents) {
+      if (!firestoreIds.has(ev.id)) ids.add(ev.id);
+    }
+    return Array.from(ids);
+  }, [liveFirestoreEvents, syncedUpcomingMonthChurchEvents, activeEvents]);
+
+  const { data: syncedFeedCalendarRsvps = {} } = useQuery({
+    queryKey: ['calendar_2027_rsvps', syncedCalendarRsvpIds.join(',')],
+    queryFn: () => fetchRSVPsForEventIds(syncedCalendarRsvpIds),
+    enabled: (activeTab === 'feed' || activeTab === 'admin') && syncedCalendarRsvpIds.length > 0,
+    staleTime: 1000 * 60 * 3,
+  });
+
+  const mergedRsvps = React.useMemo<Record<string, RSVP[]>>(
+    () => ({ ...syncedFeedCalendarRsvps, ...allRsvps }),
+    [syncedFeedCalendarRsvps, allRsvps]
+  );
+
+  const handleViewFeaturedEvent = (eventId: string) => {
+    setActiveTab('feed');
+    setFeedFilter('all');
+    setHighlightedEventId(eventId);
+    const pastIdx = pastEvents.findIndex((pe) => pe.id === eventId);
+    if (pastIdx >= 3) {
+      setShowAllPastEvents(true);
+    }
+    setTimeout(() => {
+      const elem = document.getElementById(`event-card-${eventId}`);
+      if (elem) {
+        elem.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 180);
+    setTimeout(() => setHighlightedEventId(null), 4500);
+  };
+
+  const handleOpenInYearlyCalendar = (dateStr: string) => {
+    const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      setSelectedCalendarYear(Number(m[1]));
+      setSelectedCalendarMonth(Math.max(0, Math.min(11, Number(m[2]) - 1)));
+      setSelectedCalendarDate(dateStr);
+    }
+    setActiveTab('calendar_2027');
+    setTimeout(() => {
+      const el = document.getElementById(`skcci-day-${dateStr}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 150);
+  };
 
   // Deep-link event detection & smooth scroll
   React.useEffect(() => {
@@ -864,7 +1121,7 @@ export default function Events() {
   // Reusable Event Card Renderer
   const renderEventCard = (event: any, isPastSection = false) => {
     const totalCapacity = typeof event.capacity === 'number' ? event.capacity : (parseInt(event.capacity as any, 10) || 30);
-    const rsvps = allRsvps[event.id] || [];
+    const rsvps = mergedRsvps[event.id] || [];
     const rsvpCount = rsvps.length;
     const spotsLeft = Math.max(0, totalCapacity - rsvpCount);
     const isFull = spotsLeft === 0 && !event.isRecurring;
@@ -1080,45 +1337,89 @@ export default function Events() {
     );
   };
 
-  if (isLoadingEvents) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin h-8 w-8 border-4 border-[#C82323] border-t-transparent rounded-full"></div>
-      </div>
-    );
-  }
-
   return (
-    <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-7xl mx-auto space-y-8">
+    <div className="min-h-screen bg-gray-50 py-10 sm:py-12 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8">
         
         {/* Header & View Switcher */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900 font-serif">Events & RSVPs</h1>
-            <p className="mt-1 text-gray-500">Join our upcoming gatherings, services, and community fellowships.</p>
+            <h1 className="text-2xl sm:text-3xl font-bold text-[#0F2C59] tracking-tight">
+              Events & RSVPs
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              SAVIOR-KING Commission Church Int&apos;l yearly calendar, featured gatherings, and online RSVPs.
+            </p>
           </div>
           
-          {isAdmin && (
-            <div className="flex bg-white rounded-full p-1 border border-gray-200 shadow-xs">
-              <button 
-                onClick={() => setActiveTab('feed')}
-                className={`px-5 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer ${activeTab === 'feed' ? 'bg-[#0F2C59] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'}`}
-              >
-                Public Feed
-              </button>
-              <button 
+          <div className="flex items-center bg-white rounded-xl p-1 border border-slate-200 self-start md:self-auto overflow-x-auto max-w-full">
+            <button
+              type="button"
+              onClick={() => setActiveTab('calendar_2027')}
+              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                activeTab === 'calendar_2027'
+                  ? 'bg-[#0F2C59] text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarDays size={15} />
+              <span>Yearly Calendar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('feed')}
+              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                activeTab === 'feed'
+                  ? 'bg-[#0F2C59] text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Calendar size={15} />
+              <span>Featured &amp; Past</span>
+            </button>
+            {isAdmin && (
+              <button
+                type="button"
                 onClick={() => setActiveTab('admin')}
-                className={`px-5 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${activeTab === 'admin' ? 'bg-[#0F2C59] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'}`}
+                className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  activeTab === 'admin'
+                    ? 'bg-[#0F2C59] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                <Sliders size={15} /> Admin Dashboard
+                <Sliders size={15} />
+                <span>Admin</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
+        {/* Full Yearly SKCCI Church Calendar View (Synced with Featured & Past) */}
+        {activeTab === 'calendar_2027' && (
+          <SkcciCalendar2027View
+            user={user}
+            isAdmin={isAdmin}
+            firestoreEvents={events}
+            firestoreRsvps={mergedRsvps}
+            selectedYear={selectedCalendarYear}
+            selectedMonth={selectedCalendarMonth}
+            selectedDate={selectedCalendarDate}
+            onYearChange={setSelectedCalendarYear}
+            onMonthChange={setSelectedCalendarMonth}
+            onSelectDate={setSelectedCalendarDate}
+            pendingRsvps={pendingRsvps}
+            onToggleRsvp={handleRSVPClick}
+            onViewFeaturedEvent={handleViewFeaturedEvent}
+          />
+        )}
+
         {/* Public Feed View with Dynamic Date Categorization */}
-        {activeTab === 'feed' && (
+        {activeTab === 'feed' && isLoadingEvents && (
+          <div className="py-20 flex items-center justify-center">
+            <div className="animate-spin h-8 w-8 border-4 border-[#C82323] border-t-transparent rounded-full"></div>
+          </div>
+        )}
+        {activeTab === 'feed' && !isLoadingEvents && (
           <div className="space-y-12 pb-20">
             {/* Filter Segmented Controls */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-2.5 sm:p-3 rounded-2xl border border-gray-200 shadow-2xs">
@@ -1179,23 +1480,45 @@ export default function Events() {
               </div>
             </div>
 
-            {/* SECTION 1: UPCOMING EVENTS */}
+            {/* SECTION 1: UPCOMING GATHERINGS & SERVICES (Unified with Yearly Calendar) */}
             {(feedFilter === 'all' || feedFilter === 'upcoming') && (
               <div className="space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-200/80 pb-3">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-gray-200/80 pb-3">
                   <div>
                     <h2 className="text-2xl font-bold text-gray-900 font-serif flex items-center gap-2">
                       <Calendar className="text-[#0F2C59]" size={24} />
-                      Upcoming Gatherings & Services
+                      Upcoming Gatherings &amp; Services
                     </h2>
                     <p className="text-sm text-gray-500 mt-0.5">
-                      RSVP, invite friends, and join our worship services, cell group meets, and ministry activities.
+                      RSVP, invite friends, and join our worship services, {SKCCI_MONTH_NAMES[selectedCalendarMonth]} {selectedCalendarYear} calendar gatherings, and ministry activities.
                     </p>
                   </div>
-                  <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full self-start sm:self-auto flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                    {upcomingEvents.length} Open for RSVP
-                  </span>
+
+                  <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+                    <select
+                      aria-label="Choose synced calendar month"
+                      value={selectedCalendarMonth}
+                      onChange={(e) => setSelectedCalendarMonth(Number(e.target.value))}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-[#0F2C59] cursor-pointer"
+                    >
+                      {SKCCI_MONTH_NAMES.map((mName, idx) => (
+                        <option key={mName} value={idx}>
+                          {mName} {selectedCalendarYear}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('calendar_2027')}
+                      className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#0F2C59] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Open Yearly Calendar
+                    </button>
+                    <span className="h-9 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                      {upcomingEvents.length} Open for RSVP
+                    </span>
+                  </div>
                 </div>
 
                 {upcomingEvents.length === 0 ? (
@@ -1230,6 +1553,11 @@ export default function Events() {
                       </h2>
                       <p className="text-sm text-gray-500 mt-0.5">
                         Explore summaries, sermon memories, and fellowship highlights from our past events.
+                        {syncedPastCalendarEvents.length > 0 && (
+                          <span className="ml-1 text-slate-600 font-medium">
+                            ({syncedPastCalendarEvents.length} concluded in {SKCCI_MONTH_NAMES[selectedCalendarMonth]} {selectedCalendarYear} Yearly Calendar)
+                          </span>
+                        )}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 self-start sm:self-auto">
@@ -1354,17 +1682,17 @@ export default function Events() {
                   <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
                     <div className="text-gray-500 text-sm font-medium mb-1 flex items-center gap-2"><Users size={16} /> Active RSVPs</div>
                     <div className="text-3xl font-bold text-gray-900">
-                      {activeEvents.reduce((sum, e) => sum + (allRsvps[e.id]?.length || 0), 0)}
+                      {activeEvents.reduce((sum, e) => sum + (mergedRsvps[e.id]?.length || 0), 0)}
                     </div>
                     <div className="text-xs text-gray-400 mt-1">
-                      {Object.values(allRsvps).reduce((sum, rsvps) => sum + rsvps.length, 0)} all-time RSVPs
+                      {Object.values(mergedRsvps).reduce((sum, rsvps) => sum + rsvps.length, 0)} all-time RSVPs
                     </div>
                   </div>
                   <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
                     <div className="text-gray-500 text-sm font-medium mb-1 flex items-center gap-2"><Activity size={16} /> Avg Active Fill</div>
                     <div className="text-3xl font-bold text-[#0F2C59]">
                       {activeEvents.length > 0 && activeEvents.reduce((sum, e) => sum + (Number(e.capacity) || 30), 0) > 0
-                        ? Math.round((activeEvents.reduce((sum, e) => sum + (allRsvps[e.id]?.length || 0), 0) / activeEvents.reduce((sum, e) => sum + (Number(e.capacity) || 30), 0)) * 100)
+                        ? Math.round((activeEvents.reduce((sum, e) => sum + (mergedRsvps[e.id]?.length || 0), 0) / activeEvents.reduce((sum, e) => sum + (Number(e.capacity) || 30), 0)) * 100)
                         : 0}%
                     </div>
                   </div>
@@ -1372,7 +1700,7 @@ export default function Events() {
                     <div className="text-[#C82323] text-sm font-medium mb-1 flex items-center gap-2"><TrendingUp size={16} /> Almost Full</div>
                     <div className="text-3xl font-bold text-[#C82323]">
                       {activeEvents.filter(e => {
-                        const count = (allRsvps[e.id] || []).length;
+                        const count = (mergedRsvps[e.id] || []).length;
                         const cap = Number(e.capacity) || 30;
                         return count > 0 && count / cap >= 0.8;
                       }).length}
@@ -1384,7 +1712,10 @@ export default function Events() {
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                   {/* Event Form */}
                   <div className="lg:col-span-1 bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">
-                    <h2 className="text-lg font-bold text-gray-900 mb-6">{isEditing ? 'Edit Event' : 'Create New Event'}</h2>
+                    <h2 className="text-lg font-bold text-gray-900 mb-1">{isEditing ? 'Edit Event' : 'Create New Event'}</h2>
+                    <p className="text-xs text-gray-500 mb-5">
+                      Changes sync automatically across Upcoming Gatherings, Yearly Calendar, and the Home page banner.
+                    </p>
                     <form onSubmit={(e) => { e.preventDefault(); saveEventMutation.mutate(formData); }} className="space-y-4">
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
@@ -1612,36 +1943,63 @@ export default function Events() {
                           </span>
                         </div>
                         <p className="text-xs text-gray-500 mt-0.5">
-                          {manageFilter === 'active' 
-                            ? 'Displaying events that have not concluded yet.' 
+                          {manageFilter === 'active'
+                            ? 'Edit or remove upcoming events and synced Yearly Calendar gatherings.'
                             : 'Displaying archived events that have already concluded.'}
                         </p>
                       </div>
 
-                      {/* Active vs Concluded Filter Switch */}
-                      <div className="flex items-center bg-gray-100 p-1 rounded-xl shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setManageFilter('active')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                            manageFilter === 'active'
-                              ? 'bg-white text-[#0F2C59] shadow-xs'
-                              : 'text-gray-600 hover:text-gray-900'
-                          }`}
-                        >
-                          Active &amp; Upcoming ({activeEvents.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setManageFilter('concluded')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                            manageFilter === 'concluded'
-                              ? 'bg-white text-gray-900 shadow-xs'
-                              : 'text-gray-600 hover:text-gray-900'
-                          }`}
-                        >
-                          Concluded ({concludedEvents.length})
-                        </button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {manageFilter === 'active' && (
+                          <select
+                            aria-label="Filter Admin events by calendar month"
+                            value={adminMonthFilter === 'all' ? 'all' : String(adminMonthFilter)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === 'all') {
+                                setAdminMonthFilter('all');
+                              } else {
+                                const mIdx = Number(val);
+                                setAdminMonthFilter(mIdx);
+                                setSelectedCalendarMonth(mIdx);
+                              }
+                            }}
+                            className="h-9 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-semibold text-[#0F2C59] cursor-pointer"
+                          >
+                            {SKCCI_MONTH_NAMES.map((mName, idx) => (
+                              <option key={mName} value={String(idx)}>
+                                {mName} {selectedCalendarYear}
+                              </option>
+                            ))}
+                            <option value="all">All {selectedCalendarYear} Months</option>
+                          </select>
+                        )}
+
+                        {/* Active vs Concluded Filter Switch */}
+                        <div className="flex items-center bg-gray-100 p-1 rounded-xl shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setManageFilter('active')}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                              manageFilter === 'active'
+                                ? 'bg-white text-[#0F2C59] shadow-xs'
+                                : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                          >
+                            Active &amp; Upcoming ({activeEvents.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setManageFilter('concluded')}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                              manageFilter === 'concluded'
+                                ? 'bg-white text-gray-900 shadow-xs'
+                                : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                          >
+                            Concluded ({concludedEvents.length})
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -1658,14 +2016,21 @@ export default function Events() {
                         <tbody className="divide-y divide-gray-100">
                           {displayedManageEvents.map(event => {
                             const cap = Number(event.capacity) || 30;
-                            const rsvpsCount = allRsvps[event.id]?.length || 0;
+                            const rsvpsCount = mergedRsvps[event.id]?.length || 0;
                             const isFull = rsvpsCount >= cap;
                             const isConcluded = isEventConcluded(event.dateTime);
+                            const isCalendarOrigin = event.id.startsWith('skcci_') || Boolean(event.calendarSourceId);
+                            const isConfirmingDelete = confirmDeleteId === event.id;
                             return (
-                              <tr key={event.id} className="hover:bg-gray-50">
+                              <tr key={event.id} className={`hover:bg-gray-50 ${editId === event.id ? 'bg-blue-50/40' : ''}`}>
                                 <td className="px-6 py-4 font-medium text-gray-900">
                                   <div className="flex items-center gap-2">
                                     <span>{event.title}</span>
+                                    {isCalendarOrigin && !isConcluded && (
+                                      <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-[#0F2C59]">
+                                        Calendar
+                                      </span>
+                                    )}
                                     {isConcluded && (
                                       <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
                                         Concluded
@@ -1678,16 +2043,58 @@ export default function Events() {
                                   <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
                                     isConcluded
                                       ? 'bg-gray-100 text-gray-600'
-                                      : isFull 
-                                        ? 'bg-red-100 text-red-700' 
+                                      : isFull
+                                        ? 'bg-red-100 text-red-700'
                                         : 'bg-blue-50 text-blue-700'
                                   }`}>
                                     {rsvpsCount} / {cap}
                                   </span>
                                 </td>
                                 <td className="px-6 py-4 text-right">
-                                  <button onClick={() => handleEditClick(event)} className="text-gray-400 hover:text-[#0F2C59] p-1 mx-1 transition-colors cursor-pointer" title="Edit Event"><Edit size={16} /></button>
-                                  <button onClick={() => { if(confirm('Delete event?')) deleteEventMutation.mutate(event.id); }} className="text-gray-400 hover:text-red-600 p-1 mx-1 transition-colors cursor-pointer" title="Delete Event"><Trash2 size={16} /></button>
+                                  {isConfirmingDelete ? (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={deleteEventMutation.isPending}
+                                        onClick={() =>
+                                          deleteEventMutation.mutate({
+                                            id: event.id,
+                                            title: event.title,
+                                            dateTime: event.dateTime,
+                                          })
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-[#C82323] text-white text-xs font-bold hover:bg-red-700 transition-colors cursor-pointer disabled:opacity-60"
+                                      >
+                                        {deleteEventMutation.isPending ? '...' : 'Confirm'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(null)}
+                                        className="px-2 py-1 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200 transition-colors cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleEditClick(event)}
+                                        className="text-gray-400 hover:text-[#0F2C59] p-1 mx-1 transition-colors cursor-pointer"
+                                        title="Edit Event"
+                                      >
+                                        <Edit size={16} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(event.id)}
+                                        className="text-gray-400 hover:text-red-600 p-1 mx-1 transition-colors cursor-pointer"
+                                        title="Delete Event"
+                                      >
+                                        <Trash2 size={16} />
+                                      </button>
+                                    </>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -1739,28 +2146,28 @@ export default function Events() {
                       value={broadcastEventId}
                     >
                       <option value="">Select an event to view roster...</option>
-                      <option value="recurring_sunday_service">Sunday Worship Service ({allRsvps['recurring_sunday_service']?.length || 0} RSVPs)</option>
+                      <option value="recurring_sunday_service">Sunday Worship Service ({mergedRsvps['recurring_sunday_service']?.length || 0} RSVPs)</option>
                       {activeEvents.length > 0 && (
                         <optgroup label="Active & Upcoming Events">
                           {activeEvents.map(e => (
-                            <option key={e.id} value={e.id}>{e.title} ({allRsvps[e.id]?.length || 0} RSVPs)</option>
+                            <option key={e.id} value={e.id}>{e.title} ({mergedRsvps[e.id]?.length || 0} RSVPs)</option>
                           ))}
                         </optgroup>
                       )}
                       {concludedEvents.length > 0 && (
                         <optgroup label="Concluded Events">
                           {concludedEvents.map(e => (
-                            <option key={e.id} value={e.id}>{e.title} (Concluded - {allRsvps[e.id]?.length || 0} RSVPs)</option>
+                            <option key={e.id} value={e.id}>{e.title} (Concluded - {mergedRsvps[e.id]?.length || 0} RSVPs)</option>
                           ))}
                         </optgroup>
                       )}
                     </select>
 
                     <div className="flex-1 overflow-y-auto border border-gray-100 rounded-xl bg-gray-50 p-2">
-                      {broadcastEventId && allRsvps[broadcastEventId] ? (
-                        allRsvps[broadcastEventId].length > 0 ? (
+                      {broadcastEventId && mergedRsvps[broadcastEventId] ? (
+                        mergedRsvps[broadcastEventId].length > 0 ? (
                           <ul className="space-y-2">
-                            {allRsvps[broadcastEventId].map(rsvp => (
+                            {mergedRsvps[broadcastEventId].map(rsvp => (
                               <li key={rsvp.userId} className="bg-white p-3 rounded-lg shadow-sm border border-gray-100 flex items-center gap-3">
                                 {rsvp.photoUrl ? (
                                   <img src={rsvp.photoUrl} alt={rsvp.userName} className="w-8 h-8 rounded-full" />
@@ -1801,9 +2208,9 @@ export default function Events() {
                           value={broadcastEventId}
                         >
                           <option value="" className="text-gray-900">Select an event...</option>
-                          <option value="recurring_sunday_service" className="text-gray-900">Sunday Worship Service ({allRsvps['recurring_sunday_service']?.length || 0} RSVPs)</option>
+                          <option value="recurring_sunday_service" className="text-gray-900">Sunday Worship Service ({mergedRsvps['recurring_sunday_service']?.length || 0} RSVPs)</option>
                           {activeEvents.map(e => (
-                            <option key={e.id} value={e.id} className="text-gray-900">{e.title} ({allRsvps[e.id]?.length || 0} RSVPs)</option>
+                            <option key={e.id} value={e.id} className="text-gray-900">{e.title} ({mergedRsvps[e.id]?.length || 0} RSVPs)</option>
                           ))}
                           {concludedEvents.length > 0 && (
                             <optgroup label="Concluded Events" className="text-gray-900">

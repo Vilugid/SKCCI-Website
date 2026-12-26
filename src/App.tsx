@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Header from './components/Header';
 import Hero from './components/Hero';
+import HomeFeaturedEventsBanner from './components/HomeFeaturedEventsBanner';
 import WelcomeKit from './components/WelcomeKit';
 import Gospel from './components/Gospel';
 import BiblePlan from './components/BiblePlan';
@@ -253,6 +254,7 @@ export default function App() {
         {activeTab === 'Home' && (
           <>
             <Hero handleTabClick={handleTabClick} />
+            <HomeFeaturedEventsBanner handleTabClick={handleTabClick} />
             <WelcomeKit handleTabClick={handleTabClick} />
             <Ministries handleTabClick={handleTabClick} />
           </>
